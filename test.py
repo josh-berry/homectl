@@ -3,7 +3,7 @@
 import sys
 import os
 import shutil
-import imp
+import importlib.util
 import unittest
 import tempfile
 import subprocess
@@ -16,7 +16,9 @@ TESTDATA_DIR = pj(HOMECTL_ROOT, "testdata")
 
 # Since the hc command isn't really intended to be used as a module, we need to
 # fake it.  This is a glorified "import hc", if hc were in fact importable.
-hc = imp.load_source('homectl', HOMECTL_BIN)
+spec = importlib.util.spec_from_file_location('homectl', HOMECTL_BIN)
+hc = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(hc)
 
 
 
@@ -526,6 +528,30 @@ class DeploymentTest(HomectlTest):
         self.assertTrue(os.path.exists(sentinel))
 
     @with_deployment
+    def test_uninstall(self, d):
+        self.mk_files('test.hcpkg', 'overlay/.config/managed',
+                      'overlay/.custom', 'overlay/.localfile')
+        d.enable(hc.Package('test.hcpkg'))
+        managed = pj('.config', 'managed')
+        self.assertTrue(os.path.islink(managed))
+        self.assertTrue(os.path.isfile(managed))
+
+        # Replacements made by the user are no longer ours to remove.
+        os.unlink('.custom')
+        os.symlink('my-settings', '.custom')
+        os.unlink('.localfile')
+        with open('.localfile', 'w') as f:
+            f.write('mine')
+
+        d.uninstall()
+
+        self.assertFalse(os.path.lexists(managed))
+        self.assertFalse(os.path.lexists(d.cfgdir))
+        self.assertEqual(os.readlink('.custom'), 'my-settings')
+        self.assertEqual(file_contents('.localfile'), 'mine')
+        self.assertTrue(os.path.isfile(pj('test.hcpkg', 'overlay', managed)))
+
+    @with_deployment
     def test_hook_tree(self, d):
         plat = os.uname()[0]
         d.packages = set([hc.Package(self.FULL)])
@@ -551,7 +577,61 @@ class InitTest(HomectlTest):
 
 class CLITest(HomectlTest):
     # System-level tests for CLI commands themselves.
-    pass
+    def run_hc(self, *args):
+        return subprocess.check_output(
+            [sys.executable, HOMECTL_BIN] + list(args), universal_newlines=True)
+
+    def test_uninstall(self):
+        source = pj('test.hcpkg', 'overlay', '.settings')
+        hc.mkdirp(os.path.dirname(source))
+        with open(source, 'w') as f:
+            f.write('keep')
+        os.environ['HOMECTL_DIR'] = pj(self.dir, 'custom deployment')
+        self.run_hc('enable', 'test.hcpkg')
+        self.assertTrue(os.path.islink('.settings'))
+        self.assertEqual(file_contents('.settings'), 'keep')
+
+        # Uninstall from outside HOME, where the link target is not relative
+        # to the process's working directory.
+        os.mkdir('elsewhere')
+        os.chdir('elsewhere')
+        self.run_hc('uninstall')
+        self.assertFalse(os.path.lexists(pj(self.dir, '.settings')))
+        self.assertFalse(os.path.lexists(os.environ['HOMECTL_DIR']))
+        self.assertEqual(file_contents(pj(self.dir, source)), 'keep')
+
+    def test_refresh(self):
+        overlay = pj('test.hcpkg', 'overlay')
+        hc.mkdirp(overlay)
+        old = pj(overlay, '.old')
+        open(old, 'w').close()
+        self.run_hc('enable', 'test.hcpkg')
+        self.assertTrue(os.path.islink('.old'))
+
+        os.rename(old, pj(overlay, '.new'))
+        self.run_hc('refresh')
+        self.assertFalse(os.path.lexists('.old'))
+        self.assertTrue(os.path.islink('.new'))
+        self.assertTrue(os.path.samefile('.new', pj(overlay, '.new')))
+
+    def test_path(self):
+        self.run_hc('enable', self.FULL)
+        common = pj(self.dir, '.homectl', 'common', 'bin')
+        platform = pj(self.dir, '.homectl', os.uname()[0], 'bin')
+        os.environ['TEST_PATH'] = common + ';/extra;/first'
+        output = self.run_hc('path', '-i', ';', '-n', '-E', 'TEST_PATH',
+                             '-P', '/first', '-A', '/last', '-H', 'bin')
+        self.assertEqual(output.splitlines(),
+                         ['/first', common, platform, '/extra', '/last'])
+
+    def test_tree(self):
+        self.run_hc('enable', self.FULL)
+        hello = pj(self.dir, '.homectl', 'common', 'bin', 'hello')
+        bye = pj(self.dir, '.homectl', os.uname()[0], 'bin', 'bye')
+        self.assertEqual(self.run_hc('tree', 'bin'), hello + ' ' + bye + '\n')
+        self.assertEqual(self.run_hc('tree', '-d', ':', 'bin', 'b*', 'h*'),
+                         bye + ':' + hello + '\n')
+        self.assertEqual(self.run_hc('tree', 'bin', 'missing*'), '')
 
 
 
