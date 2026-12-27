@@ -433,11 +433,11 @@ class Deployment(object):
             # Do not remove anything in ~/... that is not a link...
             if not os.path.islink(home_path): continue
 
-            # ...or is a link that is not pointing into the overlay.  We assume
-            # the user has manually changed these things.
-            dest = os.path.relpath(os.readlink(home_path),
-                                   os.path.dirname(home_path))
-            if os.path.commonprefix((dest, overlay_path)) != overlay_path:
+            # Only unlink the exact link we would create below. The link
+            # text is relative to its parent, not the working directory,
+            # and its target may already be missing.
+            expected = os.path.relpath(path, os.path.dirname(home_path))
+            if os.readlink(home_path) != expected:
                 continue
 
             # If we got this far, we have a link in ~/... which points into the
