@@ -549,9 +549,23 @@ class InitTest(HomectlTest):
 
 
 
-class CLITest(HomectlTest):
+class CLITest(unittest.TestCase):
     # System-level tests for CLI commands themselves.
-    pass
+
+    def test_unknown_command(self):
+        # Keep the temporary home and working directory local to the child.
+        with tempfile.TemporaryDirectory() as home:
+            env = dict(os.environ, HOME=home, HOMECTL_DIR=pj(home, '.homectl'))
+            result = subprocess.run(
+                [sys.executable, HOMECTL_BIN, 'foo'], cwd=home, env=env,
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                universal_newlines=True)
+
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(result.stdout, '')
+        self.assertIn("unknown command 'foo'", result.stderr)
+        self.assertIn('hc help', result.stderr)
+        self.assertNotIn('Traceback', result.stderr)
 
 
 

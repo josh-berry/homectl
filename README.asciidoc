@@ -71,6 +71,9 @@ $ ~/homectl-setup/deploy.sh
 
   * Restart your shell, and use the +hc+ command to enable and disable packages.
 
+Run +hc help+ to list commands. If +hc+ doesn't recognize a command, it
+prints a message to standard error and exits with status 1.
+
 Uninstallation
 ~~~~~~~~~~~~~~
 
