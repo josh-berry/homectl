@@ -1014,7 +1014,9 @@ def main(argv):
         try:
             cmd = commands[argv[1]]
         except KeyError:
-            raise
+            print("%s: unknown command %r. Try '%s help'." %
+                  (CMD_NAME, argv[1], CMD_NAME), file=sys.stderr)
+            return 1
 
     system = ConsoleSystem(pretend=False)
 
